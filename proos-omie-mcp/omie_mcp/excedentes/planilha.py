@@ -234,6 +234,12 @@ def ler(conteudo: bytes) -> PlanilhaLida:
             continue  # linha totalmente vazia
         erros: list[str] = []
         marca = cel(v, "marca")
+        # "N/D" / "N/A" / "-" na coluna Contrato = sem contrato informado:
+        # trata como vazio (cai no heurístico de resolução, não vira exceção
+        # "contrato N/D não está ativo"). Caso real ROCHA, 08/12.
+        contrato_planilha = str(cel(v, "contrato") or "").strip().removesuffix(".0")
+        if contrato_planilha.upper() in {"N/D", "N/A", "-", "ND", "NA"}:
+            contrato_planilha = ""
         linha = LinhaPlanilha(
             linha=num,
             cliente=str(cel(v, "cliente") or "").strip(),
@@ -251,7 +257,7 @@ def ler(conteudo: bytes) -> PlanilhaLida:
             valor_unit=_decimal(cel(v, "valor_unit"), "Valor item excedente", erros),
             valor_total=_decimal(cel(v, "valor_total"), "Valor total excedentes", erros),
             marca=str(marca or "").strip(),
-            numero_contrato_planilha=str(cel(v, "contrato") or "").strip().removesuffix(".0"),
+            numero_contrato_planilha=contrato_planilha,
             cod_excedente_planilha=str(cel(v, "cod_excedente") or "").strip().removesuffix(".0"),
             erros=erros,
         )

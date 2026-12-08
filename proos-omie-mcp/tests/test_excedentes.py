@@ -254,6 +254,17 @@ def test_planilha_novo_template_valida_por_linha():
     assert any("CNPJ" in e for e in lida.processaveis[1].erros)
 
 
+def test_planilha_novo_template_contrato_nd_vira_vazio():
+    # col C = "N/D"/"N/A"/"-" é "sem contrato informado" → vazio (cai no
+    # heurístico, não vira exceção "contrato N/D não está ativo"). Caso ROCHA.
+    for placeholder in ("N/D", "N/A", "-", "n/d"):
+        lida = ler(_xlsx_novo([_linha_nova(contrato=placeholder)]))
+        assert lida.processaveis[0].numero_contrato_planilha == ""
+    # número de verdade segue preservado
+    lida = ler(_xlsx_novo([_linha_nova(contrato="157")]))
+    assert lida.processaveis[0].numero_contrato_planilha == "157"
+
+
 def test_planilha_antigo_continua_valendo():
     # Regressão: o layout antigo (com marca) não pode quebrar.
     lida = ler(_xlsx([_linha_ok(), _linha_ok(marca="ok", cod="9999")]))
