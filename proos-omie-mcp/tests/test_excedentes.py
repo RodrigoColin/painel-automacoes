@@ -189,6 +189,78 @@ def test_planilha_cabecalho_errado():
     assert ler(buffer.getvalue()).erros_estrutura
 
 
+# -------------------- planilha: layout NOVO (dez/2026) -------------------- #
+
+_CABECALHO_NOVO = [
+    "ID Busca Faturamento", "Validação do cliente", "Contrato",
+    "Nome Cliente", "CNPJ/CPF", "Decrição do Serviço", "Cidade", "Estado",
+    "Situação", "Categoria", "Líquido", "Ano Faturamento", "Mes Faturamento",
+    "Codigo do serviço", "Codigo do excedente", "Franquia", "Consumo",
+    "Excedentes", "Valor item excedente", "Valor total excedentes",
+]
+
+
+def _xlsx_novo(linhas: list[list]) -> bytes:
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(_CABECALHO_NOVO)
+    for linha in linhas:
+        ws.append(linha)
+    buffer = BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
+def _linha_nova(cnpj="05.417.802/0001-15", cod="5573", cod_exc="4185",
+                contrato="6", total=682):
+    # A ID · B validação · C Contrato · D Nome · E CNPJ · F Descrição ·
+    # G Cidade · H Estado · I Situação · J Categoria · K Líquido ·
+    # L Ano · M Mês · N cod serv · O cod exc · P Franquia · Q Consumo ·
+    # R Excedentes · S valor unit · T valor total.
+    return [None, f"{cnpj}_{cod}", contrato, "ARAUZ", cnpj,
+            "Tribunais - Intimações", "Curitiba", "PR", "NFS-e Autorizada",
+            "RPA Recorrente", 3359.49, 2026, "Novembro", cod, cod_exc,
+            5500, 6740, 1240, 0.55, total]
+
+
+def test_planilha_novo_template_le_tudo_sem_marca():
+    # Layout novo não tem coluna de marca → tudo processável.
+    lida = ler(_xlsx_novo([_linha_nova(), _linha_nova(cnpj="81.908.543/0001-03",
+                                                      cod="7291", cod_exc="7457",
+                                                      contrato="12", total=1437.65)]))
+    assert not lida.erros_estrutura
+    assert len(lida.processaveis) == 2 and len(lida.ignoradas) == 0
+    l0 = lida.processaveis[0]
+    assert l0.cliente == "ARAUZ"
+    assert l0.cnpj_digitos == "05417802000115"
+    assert l0.cod_servico == "5573"
+    assert l0.valor_total == Decimal("682")
+    # colunas novas guardadas (ainda não usadas na resolução)
+    assert l0.numero_contrato_planilha == "6"
+    assert l0.cod_excedente_planilha == "4185"
+    assert not l0.erros
+
+
+def test_planilha_novo_template_valida_por_linha():
+    # Erros de validação de linha seguem funcionando no layout novo.
+    lida = ler(_xlsx_novo([
+        _linha_nova(total="abc"),                       # não numérico
+        _linha_nova(cnpj="", cod="9999"),               # CNPJ vazio
+    ]))
+    assert not lida.erros_estrutura
+    assert any("não numérico" in e for e in lida.processaveis[0].erros)
+    assert any("CNPJ" in e for e in lida.processaveis[1].erros)
+
+
+def test_planilha_antigo_continua_valendo():
+    # Regressão: o layout antigo (com marca) não pode quebrar.
+    lida = ler(_xlsx([_linha_ok(), _linha_ok(marca="ok", cod="9999")]))
+    assert not lida.erros_estrutura
+    assert len(lida.processaveis) == 1 and len(lida.ignoradas) == 1
+
+
 # ------------------------------ plano (fake) ------------------------------ #
 
 class FonteFake:
