@@ -208,22 +208,37 @@ async def montar(
             continue
         candidatos = await fonte.contratos_ativos_do_cliente(l.n_cod_cli)
         m = de_para.get(l.origem.cod_servico)
-        escolhido, restantes = _contrato_da_linha(
-            candidatos, m.n_cod_serv_recorrente if m else None)
+        restantes = candidatos
+        col_c = l.origem.numero_contrato_planilha
+        if col_c:
+            # Template dez/2026: a planilha traz o contrato por linha (col C)
+            # e ele MANDA — casar pelo número evita a re-derivação pelo Omie,
+            # que errava o contrato quando o serviço da base não batia com o
+            # item recorrente (ex.: captcha sem De/Para fazia a varredura achar
+            # o contrato "vazio" e propor remoções indevidas — caso 08/12).
+            escolhido = next((c for c in candidatos if c.numero == col_c), None)
+        else:
+            escolhido, restantes = _contrato_da_linha(
+                candidatos, m.n_cod_serv_recorrente if m else None)
+            if escolhido is None and len(candidatos) == 1:
+                # Regra Rodrigo 17/11: cliente com UM contrato ativo vincula
+                # mesmo sem o serviço recorrente entre os itens do contrato —
+                # extras (captcha etc.) são cobrados por fora e nunca são itens.
+                escolhido = candidatos[0]
+                l.avisos.append(AVISO_CONTRATO_UNICO)
         l.contratos_candidatos = sorted({c.numero for c in restantes if c.numero})
         l.candidatos_detalhe = [
             {"numero": c.numero, "n_cod_ctr": c.n_cod_ctr, "n_dia_fat": c.n_dia_fat}
             for c in restantes if c.numero
         ]
-        if escolhido is None and len(candidatos) == 1:
-            # Regra Rodrigo 17/11: cliente com UM contrato ativo vincula
-            # mesmo sem o serviço recorrente entre os itens do contrato —
-            # extras (captcha etc.) são cobrados por fora e nunca são itens.
-            escolhido = candidatos[0]
-            l.avisos.append(AVISO_CONTRATO_UNICO)
         if escolhido is None:
-            numeros = ",".join(l.contratos_candidatos) or "nenhum ativo"
-            l.excecao(f"contrato não identificado ({numeros})")
+            if col_c:
+                ativos = ",".join(l.contratos_candidatos) or "nenhum ativo"
+                l.excecao(f"contrato {col_c} da planilha não está ativo "
+                          f"(ativos: {ativos})")
+            else:
+                numeros = ",".join(l.contratos_candidatos) or "nenhum ativo"
+                l.excecao(f"contrato não identificado ({numeros})")
             continue
         l.numero_contrato = escolhido.numero
         l.n_cod_ctr = escolhido.n_cod_ctr
@@ -373,9 +388,17 @@ async def montar(
     # Zero API extra: contratos_dia2_ativos() sai do cache do ListarContratos.
     tocados = {l.n_cod_ctr for l in linhas
                if l.n_cod_ctr and l.forma_faturamento == "contrato"}
+    # Proteção pela col C (dez/2026): qualquer contrato CITADO na planilha
+    # fica fora da limpeza, mesmo que suas linhas tenham virado exceção —
+    # "citado na base = o cliente tem excedente este mês, não é órfão".
+    # Sem isso, o contrato 12 (GIONEDIS) era varrido mesmo tendo 2 linhas na
+    # base, porque o captcha não casava na re-derivação pelo Omie (caso 08/12).
+    contratos_citados = {l.origem.numero_contrato_planilha
+                         for l in linhas if l.origem.numero_contrato_planilha}
     candidatos_limpeza = [
         ctr for ctr in await fonte.contratos_dia2_ativos()
         if ctr.n_cod_ctr not in tocados
+        and ctr.numero not in contratos_citados
         and any(i.n_cod_servico in servs_excedente for i in ctr.itens)
     ]
     if candidatos_limpeza:

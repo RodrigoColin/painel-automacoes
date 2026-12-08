@@ -679,6 +679,57 @@ def test_plano_varredura_dia2_fora_da_base():
     assert exc["valor_atual"] == "50"
 
 
+def test_plano_roteia_pelo_contrato_da_planilha():
+    # Template dez/2026: a col C manda. Cliente com DOIS contratos ativos
+    # contendo o serviço recorrente → o heurístico sozinho fica ambíguo
+    # (exceção); com o contrato da planilha, roteia direto pro número citado.
+    fonte = FonteFake()
+    fonte.contratos_extra = [ContratoResumo(
+        n_cod_ctr=2222, numero="99", n_cod_cli=1835264895, situacao="10",
+        n_dia_fat=1, itens=[ItemContrato(n_cod_servico=2174029316,
+                                         valor_total=Decimal("100"))],
+        regra_venc=RegraContrato(dia_fixo=5))]
+    # sem col C → ambíguo → exceção (prova que é a col C que resolve).
+    [amb] = _montar(_planilha_sintetica(), fonte).linhas
+    assert amb.status == "excecao" and "não identificado" in amb.excecao_motivo
+    # com col C="99" → roteia pro contrato 99.
+    [linha] = _montar(_planilha_sintetica(numero_contrato_planilha="99"),
+                      fonte).linhas
+    assert linha.status == "ok"
+    assert linha.n_cod_ctr == 2222 and linha.numero_contrato == "99"
+
+
+def test_plano_col_c_roteia_e_protege_da_limpeza():
+    # Contrato dia-2 citado na col C é roteado (atualiza) e NÃO entra na
+    # varredura — contraste com test_plano_varredura_dia2_fora_da_base, onde
+    # o MESMO 777 sem citação vira exclusão sem_base.
+    fonte = FonteFake()
+    fonte.clientes_por_cnpj["99887766000155"] = 999
+    fonte.contratos_extra = [ContratoResumo(
+        n_cod_ctr=777, numero="777", n_cod_cli=999, situacao="10", n_dia_fat=2,
+        itens=[ItemContrato(n_cod_servico=2174029906, valor_total=Decimal("50"))],
+        regra_venc=RegraContrato())]
+    planilha = _planilha_sintetica()
+    planilha.linhas.append(LinhaPlanilha(
+        linha=99, cliente="OUTRO", cnpj="99.887.766/0001-55",
+        categoria="RPA Recorrente", cod_servico="5573",
+        valor_total=Decimal("10"), numero_contrato_planilha="777"))
+    plano = asyncio.run(plano_mod.montar(
+        fonte, planilha, DE_PARA, "202611", hoje=HOJE))
+    assert plano.contrato_exclusoes == []          # 777 citado → protegido
+    citada = next(l for l in plano.linhas if l.origem.linha == 99)
+    assert citada.forma_faturamento == "contrato" and citada.n_cod_ctr == 777
+    assert citada.contrato_acao == "atualizar"
+
+
+def test_plano_contrato_da_planilha_inativo_vira_excecao():
+    # col C aponta pra um contrato que não está ativo no cliente → exceção
+    # clara (o analista decide), em vez de cair no heurístico silenciosamente.
+    [linha] = _montar(_planilha_sintetica(numero_contrato_planilha="999")).linhas
+    assert linha.status == "excecao"
+    assert "999" in linha.excecao_motivo and "não está ativo" in linha.excecao_motivo
+
+
 def test_worker_contratos_varridos():
     from caixa.excedentes_worker import _contratos_varridos
 
