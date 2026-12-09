@@ -10,9 +10,11 @@ Regras rígidas (skill, seção "Criação"):
   - AlterarOS não corrige campo já preenchido: tudo precisa estar certo
     AQUI. Por isso qualquer dúvida de campo deve ser resolvida antes, na
     fase de plano/validação.
-  - Idempotência: ConsultarOS pelo cCodIntOS ANTES de criar; existir não é
-    erro, é "ja_existia". O Omie também recusa cCodIntOS repetido — essa
-    recusa é tratada como "ja_existia", não como falha.
+  - Idempotência: ANTES de criar, checa se o cCodIntOS já existe — de
+    preferência num LOTE (os_por_codigo_no_periodo, UMA ListarOS), com
+    ConsultarOS individual só como fallback; existir não é erro, é
+    "ja_existia". O Omie também recusa cCodIntOS repetido — essa recusa é
+    tratada como "ja_existia", não como falha.
   - Lotes de 4 (limite de chamadas simultâneas por app do Omie).
 """
 
@@ -137,11 +139,20 @@ def _eh_duplicado(erro: OmieAPIError) -> bool:
 
 
 async def _criar_uma(client: OmieClient, fonte: FonteOmie,
-                     os_: OsParaCriar) -> ResultadoCriacao:
-    existente: OsExistente | None = await fonte.os_existente(os_.c_cod_int_os)
-    if existente is not None:
-        return ResultadoCriacao(os_, "ja_existia",
-                                existente.n_cod_os, existente.numero)
+                     os_: OsParaCriar,
+                     existentes: dict[str, OsExistente] | None = None,
+                     ) -> ResultadoCriacao:
+    # Idempotência: com o lote `existentes` (os_por_codigo_no_periodo, UMA
+    # listagem), consulta o dicionário em memória; sem ele, cai no ConsultarOS
+    # individual. O lote evita 1 ConsultarOS por OS na retomada — era isso que
+    # re-consumia a cota do Omie e re-disparava o bloqueio de 30 min quando a
+    # criação parava no meio e era retomada (incidente 09/12/2026).
+    if existentes is not None:
+        ja: OsExistente | None = existentes.get(os_.c_cod_int_os)
+    else:
+        ja = await fonte.os_existente(os_.c_cod_int_os)
+    if ja is not None:
+        return ResultadoCriacao(os_, "ja_existia", ja.n_cod_os, ja.numero)
     try:
         resposta = await client.call(_MODULO_OS, "IncluirOS", montar_payload(os_))
     except OmieBloqueioError:
@@ -165,7 +176,9 @@ async def _criar_uma(client: OmieClient, fonte: FonteOmie,
 
 async def criar(client: OmieClient, fonte: FonteOmie, oss: list[OsParaCriar],
                 log=print, maximo: int | None = None,
-                ao_progresso=None) -> list[ResultadoCriacao]:
+                ao_progresso=None,
+                existentes: dict[str, OsExistente] | None = None,
+                ) -> list[ResultadoCriacao]:
     """Cria as OSs UMA DE CADA VEZ (sequencial).
 
     A doc oficial do Omie (confirmada pelo suporte 2026-11-13) é clara: as
@@ -182,7 +195,7 @@ async def criar(client: OmieClient, fonte: FonteOmie, oss: list[OsParaCriar],
     for i, os_ in enumerate(pendentes, start=1):
         if ao_progresso:
             ao_progresso(i, len(pendentes))  # progresso na tela (etapa x/y)
-        resultados.append(await _criar_uma(client, fonte, os_))
+        resultados.append(await _criar_uma(client, fonte, os_, existentes))
         if i % 10 == 0 or i == len(pendentes):
             log(f"   {i}/{len(pendentes)} processadas")
     return resultados

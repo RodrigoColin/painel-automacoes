@@ -301,10 +301,19 @@ async def _criar(empresa_id: str, linhas: list[list], competencia: str,
         if len(oss) > MAX_OS_POR_LOTE:
             raise ValueError(
                 f"{len(oss)} OSs passam do teto de {MAX_OS_POR_LOTE} por lote.")
+        # Idempotência em LOTE: uma única ListarOS do período (igual ao plano)
+        # em vez de um ConsultarOS por OS. Numa retomada, isso poupa ~1 chamada
+        # por OS já criada — era o que re-consumia a cota do Omie e re-disparava
+        # o bloqueio de 30 min (incidente 09/12/2026).
+        comp = (int(competencia[:4]), int(competencia[4:6]))
+        existentes = await fonte.os_por_codigo_no_periodo(
+            date(comp[0], comp[1], 1), max(hoje, date.today()))
         # Inclusão é sequencial (o Omie não aceita inclusões concorrentes).
-        log(f"== Criando {len(oss)} OS(s), uma a uma ==")
+        log(f"== Criando {len(oss)} OS(s), uma a uma — "
+            f"{len(existentes)} já no Omie neste período ==")
         return await criacao.criar(client, fonte, oss, log=log,
-                                   ao_progresso=ao_progresso)
+                                   ao_progresso=ao_progresso,
+                                   existentes=existentes)
 
 
 async def _reconciliar_contratos(empresa_id: str, competencia: str,

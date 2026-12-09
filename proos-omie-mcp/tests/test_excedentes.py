@@ -883,6 +883,33 @@ def test_criar_sequencial_nao_usa_concorrencia():
                      ("inicio", 3), ("fim", 3)]
 
 
+def test_criar_usa_lote_de_existentes_sem_consultaros_individual():
+    # Retomada: com o lote `existentes` (os_por_codigo_no_periodo), a criação
+    # NÃO faz ConsultarOS por OS — era isso que re-consumia a cota do Omie e
+    # re-disparava o bloqueio de 30 min quando a criação parava no meio
+    # (incidente 09/12/2026).
+    existentes = {"EXC-202611-6": OsExistente(n_cod_os=111, numero="20019",
+                                              etapa="50")}
+    # OS já no lote → ja_existia, sem IncluirOS e sem ConsultarOS individual.
+    cliente = ClienteFake()
+    fonte = FonteFake()
+    [r] = asyncio.run(criacao.criar(cliente, fonte, [_os()], log=lambda t: None,
+                                    existentes=existentes))
+    assert r.status == "ja_existia" and r.n_cod_os == 111
+    assert cliente.chamadas == []
+    assert fonte.consultas_os_individuais == 0
+
+    # OS nova (fora do lote) → IncluirOS, ainda sem ConsultarOS individual.
+    cliente2 = ClienteFake()
+    fonte2 = FonteFake()
+    [r2] = asyncio.run(criacao.criar(cliente2, fonte2, [_os()], log=lambda t: None,
+                                     existentes={}))
+    assert r2.status == "criada"
+    assert fonte2.consultas_os_individuais == 0
+    [(modulo, chamada, _)] = cliente2.chamadas
+    assert (modulo, chamada) == ("servicos/os", "IncluirOS")
+
+
 def _linha_worker(**kw):
     # layout da query de processar_criacao (_montar_oss lê por índice)
     base = [10, 124, 1835266, None, None, 2174029908, "1.01.02", None,
