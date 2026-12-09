@@ -1795,6 +1795,7 @@ function CartaoExcecao({
   const [nCodServ, setNCodServ] = useState(linha.nCodServ ? String(linha.nCodServ) : "");
   const [categoria, setCategoria] = useState(linha.categoria ?? "");
   const [descricao, setDescricao] = useState(linha.descExcedente ?? "");
+  const [buscaServico, setBuscaServico] = useState("");
   const [gravarDePara, setGravarDePara] = useState(true);
   const [semContrato, setSemContrato] = useState(!linha.nCodCtr);
   const [contratoEscolhido, setContratoEscolhido] = useState("");
@@ -1802,7 +1803,6 @@ function CartaoExcecao({
   const [erro, setErro] = useState<string | null>(null);
 
   const precisaServico = !linha.nCodServ;
-  const opcaoAtual = servicos.find((s) => String(s.nCodServ) === nCodServ.trim());
   // Candidatos p/ "faturar no contrato X" — só quando o plano não resolveu o
   // contrato sozinho (cliente com mais de um contrato ativo).
   const candidatos = !linha.nCodCtr ? (linha.contratosCandidatos ?? []) : [];
@@ -1819,6 +1819,26 @@ function CartaoExcecao({
       return;
     }
     aoResolver();
+  }
+
+  // O analista digita nome OU código no campo de busca; o datalist filtra as
+  // duas coisas (o rótulo da opção carrega descrição e nCodServ). Ao casar um
+  // serviço conhecido, preenche nCodServ+categoria+descrição; se for um código
+  // novo (fora do De/Para, ex. serviço recém-criado no Omie), grava só o código.
+  function casarServico(valor: string) {
+    setBuscaServico(valor);
+    const texto = valor.trim();
+    const m = texto.match(/\((\d+)\)\s*$/) ?? texto.match(/^(\d+)$/);
+    const codigo = m ? m[1] : null;
+    if (!codigo) return;
+    const op = servicos.find((s) => String(s.nCodServ) === codigo);
+    if (op) {
+      setNCodServ(String(op.nCodServ));
+      setDescricao(op.descricao);
+      if (op.categoria) setCategoria(op.categoria);
+    } else {
+      setNCodServ(codigo);
+    }
   }
 
   function resolver() {
@@ -1856,26 +1876,20 @@ function CartaoExcecao({
       <div className="flex flex-wrap items-end gap-3">
         {servicos.length > 0 ? (
           <label className="text-xs text-fg-muted">
-            Serviço excedente conhecido (De/Para)
-            <select
+            Serviço excedente conhecido (busque por nome ou código)
+            <input
               className="mt-1 block w-72 rounded-md border border-border bg-surface px-2 py-1.5 text-sm"
-              value={opcaoAtual ? String(opcaoAtual.nCodServ) : ""}
-              onChange={(e) => {
-                const op = servicos.find((s) => String(s.nCodServ) === e.target.value);
-                if (!op) return;
-                setNCodServ(String(op.nCodServ));
-                setDescricao(op.descricao);
-                if (op.categoria) setCategoria(op.categoria);
-              }}
+              list={`servicos-${linha.id}`}
+              value={buscaServico}
+              onChange={(e) => casarServico(e.target.value)}
+              placeholder="ex.: benner ou 2174029906"
               disabled={ocupado}
-            >
-              <option value="">— escolher da lista ou digitar o código —</option>
+            />
+            <datalist id={`servicos-${linha.id}`}>
               {servicos.map((s) => (
-                <option key={s.nCodServ} value={String(s.nCodServ)}>
-                  {s.descricao} ({s.nCodServ})
-                </option>
+                <option key={s.nCodServ} value={`${s.descricao} (${s.nCodServ})`} />
               ))}
-            </select>
+            </datalist>
           </label>
         ) : null}
         <label className="text-xs text-fg-muted">
