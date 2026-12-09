@@ -312,7 +312,8 @@ class FonteFake:
             regra_venc=self.contrato.regra_venc, numero="6")
 
     async def consultar_cliente(self, n_cod_cli):
-        return DetalheCliente(email="adm@cliente.com", cidade="CURITIBA", estado="PR")
+        return DetalheCliente(email="adm@cliente.com", cidade="CURITIBA",
+                              estado="PR", nome="CLIENTE EXEMPLO LTDA")
 
     async def os_existente(self, codigo):
         self.consultas_os_individuais += 1
@@ -688,6 +689,9 @@ def test_plano_varredura_dia2_fora_da_base():
     assert exc["sem_base"] is True
     assert exc["n_cod_serv"] == 2174029906  # o item 555 (não excedente) fica
     assert exc["valor_atual"] == "50"
+    # nome resolvido por nCodCli (não vem no ListarContratos) → o card mostra o
+    # cliente em vez de só "contrato 777".
+    assert exc["cliente"] == "CLIENTE EXEMPLO LTDA"
 
 
 def test_plano_roteia_pelo_contrato_da_planilha():

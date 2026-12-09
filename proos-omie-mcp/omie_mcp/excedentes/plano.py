@@ -412,15 +412,25 @@ async def montar(
             n_cod_cli = await fonte.cliente_por_cnpj(cnpj)
             if n_cod_cli:
                 clientes_marcados.add(n_cod_cli)
+        # O nome do cliente não vem no ListarContratos; resolve por nCodCli
+        # (ConsultarCliente, cacheado) só para os poucos contratos de limpeza,
+        # para o card mostrar o cliente em vez de só "contrato 50".
+        nomes_limpeza: dict[int, str | None] = {}
         for ctr in candidatos_limpeza:
             if ctr.n_cod_cli in clientes_marcados:
                 continue
+            nome_cli = None
+            if ctr.n_cod_cli is not None:
+                if ctr.n_cod_cli not in nomes_limpeza:
+                    nomes_limpeza[ctr.n_cod_cli] = (
+                        await fonte.consultar_cliente(ctr.n_cod_cli)).nome
+                nome_cli = nomes_limpeza[ctr.n_cod_cli]
             for item in ctr.itens:
                 if item.n_cod_servico in servs_excedente:
                     exclusoes.append({
                         "n_cod_ctr": ctr.n_cod_ctr,
                         "numero_contrato": ctr.numero,
-                        "cliente": None,  # nome não vem no ListarContratos
+                        "cliente": nome_cli,
                         "n_cod_serv": item.n_cod_servico,
                         "desc_excedente": (desc_por_serv.get(item.n_cod_servico)
                                            or f"serviço {item.n_cod_servico}"),

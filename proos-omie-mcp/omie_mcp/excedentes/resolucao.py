@@ -103,6 +103,7 @@ class DetalheCliente:
     email: str
     cidade: str | None
     estado: str | None
+    nome: str | None = None       # nome_fantasia/razao_social — ListarContratos não traz
 
 
 @dataclass(frozen=True)
@@ -228,6 +229,8 @@ class FonteOmie:
             email=str(registro.get("email") or "").strip(),
             cidade=registro.get("cidade"),
             estado=registro.get("estado"),
+            nome=(str(_primeiro(registro, "nome_fantasia", "razao_social") or "").strip()
+                  or None),
         )
 
     async def os_por_codigo_no_periodo(
