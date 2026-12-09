@@ -17,6 +17,16 @@ import { exigirPermissaoDeEscrita, verificarSessao } from "@/lib/dal";
 
 const TAMANHO_MAXIMO_XLSX = 10 * 1024 * 1024;
 
+// Intervalo mínimo (min) entre reprocessamentos da planilha de uma empresa.
+// Protege contra o bloqueio de 30 min do Omie: um reprocesso re-consulta os
+// mesmos contratos/OS/clientes, e dois em sequência batem na trava "mesmo
+// registro em 60s". Medido do fim do planejamento do lote anterior.
+const COOLDOWN_REPROCESSO_MIN = 5;
+
+// Acima disto, um lote ainda "em andamento" é tratado como travado (worker
+// morto) e deixa de bloquear o reenvio.
+const PROCESSAMENTO_TRAVADO_MIN = 15;
+
 function competenciaAtual(): string {
   // AAAAMM no fuso de São Paulo (o servidor roda em TZ America/Sao_Paulo,
   // mas não dependemos disso).
@@ -47,6 +57,45 @@ export async function enfileirarExcedentes(
   }
   if (arquivo.size > TAMANHO_MAXIMO_XLSX) {
     return { erro: "O arquivo passa do limite de 10 MB." };
+  }
+
+  // Guarda anti-reprocesso: reenviar a planilha logo após o último lote
+  // re-consulta os MESMOS registros no Omie (contratos, OS, clientes). Feito em
+  // sequência, isso bate na trava "mesmo registro em 60s" do Omie e, pelas
+  // rejeições encadeadas, no bloqueio de 30 min (10 falhas seguidas). Então:
+  // um lote por vez, e um intervalo mínimo depois do anterior ficar pronto.
+  const [ultimo] = await db.execute<{ status: string; min_desde: number | null }>(sql`
+    select status,
+           extract(epoch from (now() - coalesce(concluido_em, planejado_em, criado_em))) / 60
+             as min_desde
+    from public.excedentes_lote
+    where empresa_id = ${empresaId}::uuid
+    order by id desc
+    limit 1
+  `);
+  if (ultimo) {
+    const minDesde = Number(ultimo.min_desde ?? COOLDOWN_REPROCESSO_MIN);
+    const emAndamento = ["na_fila", "planejando", "aprovado", "criando"];
+    // Lote vivo em andamento → bloqueia até terminar. Mas um lote preso há mais
+    // de PROCESSAMENTO_TRAVADO_MIN (ex.: worker morto pelo próprio bloqueio do
+    // Omie) é considerado morto e NÃO trava o reenvio — cai no cooldown abaixo.
+    if (emAndamento.includes(ultimo.status) && minDesde < PROCESSAMENTO_TRAVADO_MIN) {
+      return {
+        erro:
+          "Já há um processamento de excedentes em andamento para esta empresa. " +
+          "Aguarde ele terminar antes de reenviar a planilha.",
+      };
+    }
+    if (minDesde < COOLDOWN_REPROCESSO_MIN) {
+      const faltam = Math.max(1, Math.ceil(COOLDOWN_REPROCESSO_MIN - minDesde));
+      return {
+        erro:
+          `Reprocessar agora re-consulta os mesmos registros no Omie e pode ` +
+          `disparar o bloqueio de 30 min. O último processamento foi há ` +
+          `${Math.floor(minDesde)} min — aguarde mais ~${faltam} min. ` +
+          `O lote atual continua válido para aprovar enquanto isso.`,
+      };
+    }
   }
 
   const { email } = await verificarSessao();
